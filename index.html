@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>FRIDAY • Security Assistant</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#ecf2f6;background:radial-gradient(ellipse at 75% 0,#12373c,transparent 55%),#091219;min-height:100vh;font:16px/1.55 system-ui}main{max-width:960px;margin:auto;padding:34px 5%}header,nav,footer,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}strong{letter-spacing:.22em;font-size:20px}strong:before{content:'◈';color:#73eccb;font-size:28px;vertical-align:middle;margin-right:10px}small,footer,p{color:#acc1ca}small{color:#75e5c6}h1{font-size:clamp(32px,6vw,54px);letter-spacing:-.05em;margin:55px 0 0;line-height:1.12}p{margin:10px 0 22px}nav{margin:34px 0 14px}button{cursor:pointer;background:#192d38;color:inherit;border:1px solid #36505a;padding:11px 17px;border-radius:10px;font:600 14px system-ui}button:hover{border-color:#68d7be}button[aria-pressed=true],#check{background:#77ebca;color:#082621}section{border:1px solid #314650;background:#101e28;border-radius:20px;padding:clamp(14px,3vw,26px)}textarea{width:100%;display:block;background:#08151e;color:inherit;border:1px solid #364c58;border-radius:10px;padding:15px;resize:vertical;font:15px/1.5 monospace;margin:10px 0 18px;min-height:100px}label{font-weight:600}#out{margin-top:18px;overflow-wrap:anywhere}h2{margin:0;font-size:22px;color:#ffcf85}li{margin:10px 0}footer{font-size:13px;margin-top:24px}#aiText{white-space:pre-wrap}button:disabled{opacity:.6}summary{cursor:pointer}details{margin-bottom:12px}code{overflow-wrap:anywhere}
+</style>
+<main>
+<header><strong>FRIDAY</strong><small>● &nbsp; Local analysis</small></header>
+<h1>Check before you click.</h1>
+<p>Inspect a link or message without opening it. Your input stays in this tab.</p>
+<nav aria-label="Check type"><button aria-pressed="true">Link</button><button aria-pressed="false">Email</button><button aria-pressed="false">Windows</button></nav>
+<section>
+<details hidden id="guide"><summary>Get a Windows Defender snapshot</summary>Open PowerShell on Windows and run this read-only command. Paste the output below. <p><code>Get-MpComputerStatus | Select-Object AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureLastUpdated | ConvertTo-Json</code></p></details>
+<label for="input" id="lab">Website address</label>
+<textarea spellcheck="false" autocomplete="off" autocapitalize="off" maxlength="50000" id="input" rows="4" placeholder="https://example.org"></textarea>
+<div class="actions"><button id="check">Analyze</button><button id="example">Try example</button><button id="clear">Clear</button></div>
+</section>
+<section id="out" hidden aria-live="polite"><h2 id="status"></h2><div id="info"></div><ul id="issues"></ul><p id="advice"></p><button id="ai">Explain with on-device AI</button><div id="aiText"></div></section>
+<footer><span>FRIDAY &nbsp; / &nbsp; 0.1.0</span><span>Heuristic checks can miss threats. No verdict guarantees safety.</span></footer>
+</main>
+<script id="engine">
+function inspect(mode,raw){
+ const s=raw.trim(), flags=[], details=[];
+ if(!s || s.length>50000)throw Error('Enter between 1 and 50,000 characters.');
+ function link(value){
+  if(!/^https?:\/\//i.test(value)||/[\s\\]/.test(value))throw Error('Paste a full http:// or https:// address without spaces or backslashes.');
+  let url;
+  try{url=new URL(value)}catch{throw Error('Invalid website address.')}
+  const h=url.hostname.replace(/\.$/,'');
+  if(!h)throw Error('Missing host.');
+  details.push('Host — '+h);
+  if(url.protocol==='http:')flags.push('HTTP connection lacks encryption.');
+  if(url.username||url.password)flags.push('Embedded login information can disguise the actual host.');
+  if(/^\d+\.\d+\.\d+\.\d+$|^\[/.test(h))flags.push('Numeric address instead of a domain name.');
+  if(/(^|\.)xn--/.test(h))flags.push('Internationalized domain. Check for lookalike letters.');
+  if(/(^|\.)(bit\.ly|tinyurl\.com|t\.co|is\.gd)$/.test(h))flags.push('Shortened link hides the destination.');
+  if(h.split('.').length>=5)flags.push('Deeply nested subdomains. Verify the domain carefully.');
+  if(/\.(exe|msi|scr|bat|cmd|ps1|vbs|js|apk)$/i.test(url.pathname))flags.push('Link appears to download executable content.');
+ }
+ if(mode===0)link(s);
+ else if(mode===1){
+  for(const [pattern,msg] of [
+   [/\b(urgent|immediately|within \d+ hours?|suspended|act now|final warning)\b/i,'Pressure to act quickly.'],
+   [/\b(otp|password|passcode|verification code|pin|one.time code|cvv)\b/i,'Mentions authentication or payment secrets.'],
+   [/\b(gift cards?|wire transfer|upi|crypto|bank details)\b/i,'Mentions a payment method or bank details.'],
+   [/\b(you won|claim your prize|free reward)\b/i,'Unexpected prize language.']
+  ])if(pattern.test(s))flags.push(msg);
+  const links=[...new Set(s.match(/https?:\/\/[^\s<>"']+/gi)||[])];
+  for(const v of links.slice(0,20))try{link(v.replace(/[.,!;)]+$/,''))}catch{flags.push('A link could not be parsed.')}
+  if(links.length>20)flags.push('Only the first 20 distinct links were checked.');
+  details.unshift('Explicit web links found — '+links.length);
+ }else{
+  let d;try{d=JSON.parse(s)}catch{}
+  if(!d||['AntivirusEnabled','RealTimeProtectionEnabled'].some(k=>typeof d[k]!=='boolean'))throw Error('Paste the Defender JSON from the instructions above.');
+  for(const [key,label] of [['AntivirusEnabled','Defender antivirus'],['RealTimeProtectionEnabled','Real-time protection']]){
+   details.push(label+' — '+(d[key]?'on':'off'));
+   if(!d[key])flags.push(label+' reported off. Check whether another provider is active.');
+  }
+  const date=d.AntivirusSignatureLastUpdated;
+  const m=String(date).match(/^\/Date\((\d+)(?:[+-]\d{4})?\)\/$/);
+  const t=new Date(m?Number(m[1]):typeof date==='string'?date:NaN).getTime();
+  if(!Number.isFinite(t)||t>Date.now())flags.push('Signature update time missing or invalid.');
+  else{details.push('Signatures updated — '+new Date(t).toLocaleString());if(Date.now()-t>72*3600000)flags.push('Signatures are over 72 hours old. Check for updates.');}
+ }
+ return {flags:[...new Set(flags)],details:[...new Set(details)],advice:mode===2?'Verify the current provider and updates in Windows Security. This snapshot does not refresh automatically.':'Use the official app or a known address to verify requests. Never share login codes. HTTPS alone cannot establish trust.'}
+}
+</script>
+<script>
+const el=id=>document.getElementById(id), input=el('input'), tabs=[...document.querySelectorAll('nav button')];
+let mode=0,result,revision=0;
+function reset(){revision++;result=null;el('out').hidden=true;el('aiText').textContent='';el('ai').disabled=false}
+function clearInput(){input.value='';reset();input.focus()}
+tabs.forEach((b,i)=>b.onclick=()=>{
+ mode=i;tabs.forEach(t=>t.setAttribute('aria-pressed',String(t===b)));
+ el('guide').hidden=i!==2;el('guide').open=i===2;
+ el('lab').textContent=['Website address','Plain-text email','Defender status JSON'][i];
+ input.placeholder=['https://example.org','Remove passwords and private details before pasting.','Paste the PowerShell output here.'][i];clearInput()
+});
+input.oninput=reset;el('clear').onclick=clearInput;
+el('example').onclick=()=>{input.value=['https://bank.example@verify.example/update.exe','Urgent! Send your OTP immediately to claim your prize. http://example.org',JSON.stringify({AntivirusEnabled:true,RealTimeProtectionEnabled:false,AntivirusSignatureLastUpdated:new Date().toISOString()},null,2)][mode];el('check').click()};
+el('check').onclick=()=>{
+ reset();el('out').hidden=false;el('issues').replaceChildren();el('info').textContent=el('advice').textContent='';el('ai').hidden=true;
+ try{result=inspect(mode,input.value)}catch(e){el('status').textContent=e.message;return}
+ el('status').textContent=result.flags.length?'Review these signs':'No listed warning signs found';
+ el('info').textContent=result.details.join(' · ');
+ for(const flag of result.flags){const li=document.createElement('li');li.textContent=flag;el('issues').append(li)}
+ el('advice').textContent=result.advice;el('ai').hidden=!result.flags.length;
+};
+el('ai').onclick=async()=>{
+ const rev=revision,flags=result.flags.join(' ');let session;
+ el('ai').disabled=true;el('aiText').textContent='Checking local model…';
+ try{
+  if(!window.LanguageModel||await LanguageModel.availability()!=='available')throw Error();
+  session=await LanguageModel.create();
+  const answer=await session.prompt('Explain these security warnings in two short sentences. Give one cautious next step. No links or commands. '+flags);
+  if(rev===revision)el('aiText').textContent='AI explanation (verify independently) — '+answer;
+ }catch{if(rev===revision)el('aiText').textContent='On-device AI unavailable. Your browser needs a ready local Prompt API model. The checks above still work.'}
+ finally{session?.destroy();if(rev===revision)el('ai').disabled=false}
+};
+</script></html>
